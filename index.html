@@ -33,6 +33,9 @@ header.app{position:sticky;top:0;z-index:20;background:rgba(255,255,255,.94);bac
 .pill-local{display:inline-flex;align-items:center;gap:6px;font-size:11.5px;font-weight:600;color:var(--teal);background:var(--teal2);border:1px solid #bfe3de;border-radius:999px;padding:3px 10px;white-space:nowrap}
 .pill-local svg.i{width:13px;height:13px}
 .toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.toolbar .wa-contact{display:inline-flex;align-items:center;gap:7px;text-decoration:none;background:#e9f7ef;border:1px solid #b9e5ca;color:#176b3a;font-weight:700}
+.toolbar .wa-contact:hover{background:#d9f1e3}
+.toolbar .wa-contact:focus-visible{outline:3px solid #52b788;outline-offset:2px}
 .tgroup{display:inline-flex;gap:0}
 .tgroup>button{border-radius:0}
 .tgroup>button:first-child{border-radius:var(--r-sm) 0 0 var(--r-sm)}
@@ -301,6 +304,7 @@ dialog .dlg-foot{display:flex;justify-content:space-between;flex-wrap:wrap;gap:8
       </span>
       <input type="file" id="fileJson" accept="application/json,.json" class="hidden">
       <button id="btnPrint"><svg class="i"><use href="#ic-print"/></svg>Imprimir / salvar PDF</button>
+      <a class="wa-contact" href="https://wa.me/5562992526144?text=Ol%C3%A1%2C%20Leandro!%20Vi%20o%20app%20Escala%20Semanal." target="_blank" rel="noopener noreferrer" aria-label="Falar com Leandro pelo WhatsApp">Falar comigo no WhatsApp</a>
       <span class="tsep" aria-hidden="true"></span>
       <button class="ghost" id="btnReset" title="Apaga os dados salvos neste navegador"><svg class="i"><use href="#ic-trash"/></svg>Limpar tudo</button>
     </div>
