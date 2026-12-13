@@ -1290,92 +1290,101 @@ async function exportJpg() {
   const button = [...document.querySelectorAll('#printOpts button')].find(b => b.textContent.trim() === 'Baixar JPG');
   if (button) { button.disabled = true; button.textContent = 'Gerando JPG…'; }
   try {
-    // Desenha uma cópia vetorial simples em canvas novo. Não rasteriza HTML/SVG do
-    // DOM, evitando canvas contaminado por referências internas do navegador.
     const sheet = $('#sheet'), table = sheet.querySelector('table');
     if (!table) throw new Error('Monte a escala antes de gerar a imagem.');
-    const W = 1654, H = 1169, margin = 42, headerH = 112, footerH = 52;
-    const canvas = document.createElement('canvas'); canvas.width = W; canvas.height = H;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) throw new Error('Canvas de imagem não disponível neste navegador.');
-    ctx.fillStyle = '#fff'; ctx.fillRect(0,0,W,H);
-    const clamp = (v,a,b)=>Math.max(a,Math.min(b,v));
-    const textOf = el => (el?.innerText || el?.textContent || '').replace(/\s+/g,' ').trim();
-    const drawWrap = (text,x,y,maxW,lineH,maxLines,align='left') => {
-      ctx.textAlign=align;
-      const words=(text||'').split(/\s+/).filter(Boolean); let line='', lines=[];
-      for(const word of words){const test=line?line+' '+word:word;if(ctx.measureText(test).width>maxW&&line){lines.push(line);line=word;}else line=test;}
-      if(line)lines.push(line); if(lines.length>maxLines){lines=lines.slice(0,maxLines);let last=lines[maxLines-1];while(last.length&&ctx.measureText(last+'…').width>maxW)last=last.slice(0,-1);lines[maxLines-1]=last+'…';}
-      lines.forEach((v,i)=>ctx.fillText(v,x,y+i*lineH));ctx.textAlign='left';return lines.length;
+    const W=2200, margin=54, col0=205, tableW=W-margin*2, dayW=(tableW-col0)/7;
+    const canvas=document.createElement('canvas'), ctx=canvas.getContext('2d');
+    if(!ctx)throw new Error('Canvas de imagem não disponível neste navegador.');
+    const plain=el=>(el?.innerText||el?.textContent||'').replace(/\s+/g,' ').trim();
+    const wrap=(text,maxW,font,bold=false)=>{
+      ctx.font=`${bold?'bold ':''}${font}px Arial, sans-serif`;
+      const words=(text||'').split(/\s+/).filter(Boolean);if(!words.length)return [];
+      const lines=[];let line='';
+      for(const word of words){let test=line?line+' '+word:word;if(ctx.measureText(test).width>maxW&&line){lines.push(line);line=word;}else line=test;}
+      if(line)lines.push(line);return lines;
     };
     const head=sheet.querySelector('.sh-head');
-    const title=textOf(head?.querySelector('.sh-title'))||('Escala semanal — '+(state.week.cab.unidade||''));
-    const subtitle=textOf(head?.querySelector('.sh-sub'));
-    const right=[...head?.querySelectorAll('.sh-right div')||[]].map(textOf).filter(Boolean);
-    ctx.fillStyle='#14283d';ctx.font='bold 34px Arial, sans-serif';drawWrap(title,margin,margin+38,W*.63,38,1);
-    ctx.fillStyle='#333';ctx.font='20px Arial, sans-serif';ctx.fillText(subtitle,margin,margin+69);
-    ctx.textAlign='right';right.forEach((v,i)=>{ctx.font=i===0?'bold 18px Arial':'16px Arial';ctx.fillText(v,W-margin,margin+24+i*21);});ctx.textAlign='left';
-    ctx.fillStyle='#1d3a56';ctx.fillRect(margin,margin+83,W-2*margin,4);ctx.fillStyle='#b98a2e';ctx.fillRect(margin,margin+83,130,4);
-    const headCells=[...table.querySelectorAll('thead th')];
-    const bodyRows=[...table.querySelectorAll('tbody tr')];
-    const tableX=margin, tableY=margin+headerH, tableW=W-2*margin, col0=150, dayW=(tableW-col0)/7;
-    const fontBase=22, lineBase=27;
-    const rows=bodyRows.map(tr=>{
+    const title=plain(head?.querySelector('.sh-title'))||('Escala semanal — '+(state.week.cab.unidade||''));
+    const subtitle=plain(head?.querySelector('.sh-sub'));
+    const right=[...head?.querySelectorAll('.sh-right div')||[]].map(plain).filter(Boolean);
+    const hdrCells=[...table.querySelectorAll('thead th')];
+    const rows=[...table.querySelectorAll('tbody tr')].map(tr=>{
       const th=tr.querySelector('th.turno');
-      const td=[...tr.querySelectorAll('td')];
-      const lines=td.map(cell=>[...cell.querySelectorAll('.ent')].reduce((n,en)=>n+Math.max(1,[...en.children].filter(el=>textOf(el)).length),0));
-      const shiftLines=[...th.querySelectorAll('.tt,.ti')].filter(el=>textOf(el)).length;
-      return {tr,th,td,lines:Math.max(shiftLines,...lines,1)};
-    });
-    const available=H-tableY-footerH-margin;
-    const naturalHeader=46,naturalRows=rows.reduce((n,r)=>n+Math.max(38,14+r.lines*lineBase),0);
-    const factor=Math.min(1,(available-naturalHeader)/Math.max(1,naturalRows));
-    const font=clamp(fontBase*factor,12,22), line=font*1.22, headH=Math.max(34,46*factor);
-    let y=tableY;
-    // column header
-    ctx.fillStyle='#1d3a56';ctx.fillRect(tableX,y,tableW,headH);
-    ctx.strokeStyle='#1d3a56';ctx.lineWidth=1;ctx.strokeRect(tableX,y,col0,headH);
-    ctx.fillStyle='#fff';ctx.font=`bold ${font}px Arial`;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText('Horário',tableX+col0/2,y+headH/2);
-    headCells.slice(1).forEach((th,i)=>{const x=tableX+col0+i*dayW;ctx.strokeRect(x,y,dayW,headH);ctx.fillStyle='#fff';ctx.font=`bold ${font}px Arial`;const parts=textOf(th).split(/(?=\d{1,2}\/\d{1,2})/);ctx.fillText(parts[0]||'',x+dayW/2,y+headH*.40);ctx.font=`${Math.max(11,font*.8)}px Arial`;ctx.fillText(parts[1]||'',x+dayW/2,y+headH*.78);});
-    y+=headH;ctx.textBaseline='alphabetic';
-    for(const [ri,row] of rows.entries()){
-      const rowH=Math.max(33,(12+row.lines*line+6)*factor);
-      ctx.fillStyle=row.tr.classList.contains('st')?'#f6f7f8':(ri%2?'#f6f8fa':'#fff');ctx.fillRect(tableX,y,tableW,rowH);
-      ctx.strokeStyle='#8a939c';ctx.lineWidth=1;ctx.strokeRect(tableX,y,col0,rowH);
-      ctx.fillStyle='#14283d';ctx.font=`bold ${font}px Arial`;
-      const leftLines=[...row.th.querySelectorAll('.tt,.ti')].filter(el=>textOf(el));
-      let yy=y+line;
-      leftLines.forEach(el=>{const isInt=el.classList.contains('ti');ctx.font=isInt?`${Math.max(10,font*.75)}px Arial`:`bold ${font}px Arial`;ctx.fillStyle=isInt?'#39434d':'#14283d';drawWrap(textOf(el),tableX+7,yy,col0-12,isInt?line*.78:line,1);yy+=isInt?line*.78:line;});
-      row.td.forEach((cell,ci)=>{
-        const x=tableX+col0+ci*dayW;ctx.strokeStyle='#8a939c';ctx.strokeRect(x,y,dayW,rowH);
-        let ey=y+line;
-        const entries=[...cell.querySelectorAll('.ent')];
-        for(const en of entries){
-          const children=[...en.children].filter(el=>textOf(el));
-          if(!children.length){const t=textOf(en);if(t){ctx.fillStyle='#222';ctx.font=`${font}px Arial`;drawWrap(t,x+5,ey,dayW-10,line,Math.max(1,Math.floor((y+rowH-ey)/line)));ey+=line;}continue;}
-          children.forEach((child,idx)=>{
-            const txt=textOf(child);if(!txt)return;
-            ctx.fillStyle=child.classList.contains('ed')?'#b35a00':'#20252a';
-            ctx.font=(child.classList.contains('n')?'bold ':'')+`${child.classList.contains('i')?Math.max(10,font*.78):font}px Arial`;
-            const step=child.classList.contains('i')?line*.82:line;
-            const maxLines=Math.max(1,Math.floor((y+rowH-ey)/step));
-            const used=drawWrap(txt,x+5,ey,dayW-10,step,maxLines);ey+=Math.max(1,used)*step;
-          });
-          ey+=line*.12;
+      const left=[...th.querySelectorAll('.tt,.ti')].map(el=>({text:plain(el),bold:el.classList.contains('tt'),small:el.classList.contains('ti')})).filter(x=>x.text);
+      const cells=[...tr.querySelectorAll('td')].map(td=>{
+        const blocks=[];
+        for(const ent of td.querySelectorAll('.ent')){
+          const children=[...ent.children].filter(x=>plain(x));
+          if(children.length) children.forEach(el=>blocks.push({text:plain(el),bold:el.classList.contains('n'),small:el.classList.contains('i')||el.classList.contains('h')}));
+          else if(plain(ent))blocks.push({text:plain(ent),bold:false,small:false});
+          blocks.push({gap:true});
         }
+        return blocks;
       });
-      y+=rowH;
-    }
-    const foot=textOf(sheet.querySelector('.sh-notes'));
-    const credit=textOf(sheet.querySelector('.sh-credit'));
-    const fy=H-margin-18;ctx.fillStyle='#333';ctx.font='13px Arial';drawWrap(foot,margin,fy,W*.70,16,2);
-    ctx.textAlign='right';ctx.font='bold 14px Arial';ctx.fillText(credit,W-margin,fy);ctx.textAlign='left';
-    const jpg=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',.94));
+      return {tr,left,cells};
+    });
+    const baseFont=25, lineGap=6, cellPad=11, tableHeaderH=70;
+    const layoutBlocks=(blocks,width)=>{
+      let height=0,linesOut=[];
+      for(const b of blocks){
+        if(b.gap){height+=lineGap;continue;}
+        const size=b.small?baseFont*.82:baseFont;
+        const lines=wrap(b.text,width,size,b.bold);
+        linesOut.push({lines,size,bold:b.bold,small:b.small});
+        height+=lines.length*size*1.22+2;
+      }
+      return {height:Math.max(height,baseFont),linesOut};
+    };
+    const rowPlans=rows.map(row=>{
+      const leftPlan=layoutBlocks(row.left.map(x=>({...x,small:x.small})),col0-cellPad*2);
+      const cellPlans=row.cells.map(blocks=>layoutBlocks(blocks,dayW-cellPad*2));
+      const h=Math.max(leftPlan.height,...cellPlans.map(x=>x.height),baseFont*1.35)+cellPad*2;
+      return {row,leftPlan,cellPlans,height:h};
+    });
+    const titleLines=wrap(title,W*.64,40,true);
+    const subLines=wrap(subtitle,W*.64,24,false);
+    const rightLines=right.map((t,i)=>({text:t,bold:i===0,lines:wrap(t,W*.31,i===0?21:18,i===0)}));
+    const notes=plain(sheet.querySelector('.sh-notes'));
+    const credit=plain(sheet.querySelector('.sh-credit'));
+    const footerLines=wrap(notes,W*.68,16,false);
+    const footerH=Math.max(52,footerLines.length*21+22);
+    const topH=Math.max(138,40+titleLines.length*48+subLines.length*29,26+rightLines.reduce((n,x)=>n+x.lines.length*(x.bold?25:22),0))+24;
+    const totalRows=rowPlans.reduce((n,x)=>n+x.height,0);
+    // Altura elástica: mantém o texto legível e inclui todas as linhas em vez de cortar a parte inferior.
+    const tableH=tableHeaderH+totalRows;
+    const H=Math.ceil(margin+topH+tableH+footerH+margin);
+    canvas.width=W;canvas.height=H;
+    ctx.fillStyle='#fff';ctx.fillRect(0,0,W,H);
+    const drawLines=(lines,x,y,size,bold,color,maxWidth,align='left',lineH=size*1.2)=>{
+      ctx.font=`${bold?'bold ':''}${size}px Arial, sans-serif`;ctx.fillStyle=color;ctx.textAlign=align;ctx.textBaseline='top';
+      lines.forEach((line,i)=>ctx.fillText(line,x,y+i*lineH,maxWidth));ctx.textAlign='left';
+    };
+    let y=margin;
+    ctx.fillStyle='#14283d';drawLines(titleLines,margin,y,40,true,'#14283d',W*.64,'left',48);y+=titleLines.length*48;
+    drawLines(subLines,margin,y,24,false,'#333',W*.64,'left',29);
+    let ry=margin+24;
+    for(const item of rightLines){drawLines(item.lines,W-margin,ry,item.bold?21:18,item.bold,'#222',W*.31,'right',item.bold?25:22);ry+=item.lines.length*(item.bold?25:22);}
+    const lineY=margin+topH-10;ctx.fillStyle='#1d3a56';ctx.fillRect(margin,lineY,tableW,4);ctx.fillStyle='#b98a2e';ctx.fillRect(margin,lineY,150,4);
+    let ty=margin+topH;
+    ctx.fillStyle='#1d3a56';ctx.fillRect(margin,ty,tableW,tableHeaderH);
+    const border=(x,yy,w,h)=>{ctx.strokeStyle='#8a939c';ctx.lineWidth=1.3;ctx.strokeRect(x,yy,w,h);};
+    border(margin,ty,col0,tableHeaderH);ctx.fillStyle='#fff';ctx.font='bold 23px Arial';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText('Horário',margin+col0/2,ty+tableHeaderH/2);
+    hdrCells.slice(1).forEach((th,i)=>{const x=margin+col0+i*dayW;border(x,ty,dayW,tableHeaderH);const parts=plain(th).split(/(?=\d{1,2}\/\d{1,2})/);ctx.fillStyle='#fff';ctx.font='bold 23px Arial';ctx.fillText(parts[0]||'',x+dayW/2,ty+27);ctx.font='18px Arial';ctx.fillText(parts[1]||'',x+dayW/2,ty+52);});
+    ty+=tableHeaderH;ctx.textAlign='left';ctx.textBaseline='top';
+    rowPlans.forEach((plan,ri)=>{
+      const rowH=plan.height;ctx.fillStyle=plan.row.tr.classList.contains('st')?'#f6f7f8':(ri%2?'#f6f8fa':'#fff');ctx.fillRect(margin,ty,tableW,rowH);
+      border(margin,ty,col0,rowH);drawPlan(plan.leftPlan,margin+cellPad,ty+cellPad,col0-cellPad*2);
+      plan.cellPlans.forEach((cp,ci)=>{const x=margin+col0+ci*dayW;border(x,ty,dayW,rowH);drawPlan(cp,x+cellPad,ty+cellPad,dayW-cellPad*2);});
+      ty+=rowH;
+    });
+    function drawPlan(plan,x,y0,maxWidth){let yy=y0;for(const item of plan.linesOut){if(item.gap){yy+=lineGap;continue;}const lh=item.size*1.22;drawLines(item.lines,x,yy,item.size,item.bold,item.bold?'#20252a':'#30363c',maxWidth,'left',lh);yy+=item.lines.length*lh+2;}}
+    let fy=ty+16;drawLines(footerLines,margin,fy,16,false,'#333',W*.68,'left',21);
+    const creditLines=wrap(credit,W*.29,16,true);drawLines(creditLines,W-margin,fy,16,true,'#14283d',W*.29,'right',21);
+    const jpg=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',.95));
     if(!jpg)throw new Error('O navegador não conseguiu gravar a imagem JPG.');
-    const name=`escala_${state.week.dates[0]}_a_${state.week.dates[6]}.jpg`;
-    const url=URL.createObjectURL(jpg);const a=document.createElement('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
-  } catch(err) { alert('Não foi possível gerar o JPG: '+err.message); }
-  finally { if(button){button.disabled=false;button.textContent='Baixar JPG';} }
+    const url=URL.createObjectURL(jpg),a=document.createElement('a');a.href=url;a.download=`escala_${state.week.dates[0]}_a_${state.week.dates[6]}.jpg`;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+  }catch(err){alert('Não foi possível gerar o JPG: '+err.message);}
+  finally{if(button){button.disabled=false;button.textContent='Baixar JPG';}}
 }
 
 function doPrint() {
