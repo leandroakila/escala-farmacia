@@ -1189,6 +1189,7 @@ function renderPrintOpts() {
     h('label', { class: 'f' }, 'Nomes', h('select', { onchange: e => { P.nomes = e.target.value; save(); renderSheet(); } },
       [['curto', 'Primeiro + último'], ['primeiro2', 'Dois primeiros'], ['completo', 'Completo']].map(([v, l]) => h('option', { value: v, selected: P.nomes === v }, l)))),
     chk('mostrarCodigo', 'mostrar código'), chk('mostrarMatricula', 'mostrar matrícula'), chk('mostrarIntervalos', 'mostrar intervalos'), chk('mostrarLegenda', 'legenda de códigos no rodapé'),
+    h('button', { onclick: exportJpg }, 'Baixar JPG'),
     h('button', { class: 'primary', onclick: doPrint }, '🖨 Imprimir / salvar PDF')),
     h('label', { class: 'f', style: 'margin-top:6px' }, 'Observação no rodapé (opcional)', h('input', { type: 'text', value: P.obs, oninput: e => { P.obs = e.target.value; save(); renderSheet(); } })));
 }
@@ -1279,6 +1280,46 @@ function fitSheet() {
   const info = $('#fitInfo');
   if (over()) info.innerHTML = '<span style="color:#a32a26">⚠ Mesmo com fonte mínima (5pt) o conteúdo não cabe em uma página. Use nomes curtos, oculte a legenda ou reduza observações.</span>';
   else info.textContent = `Folha A4 paisagem, 1 página — fonte ajustada automaticamente para ${fs.toString().replace('.', ',')} pt.` + (fs < 6.5 ? ' (pequena: considere nomes curtos ou ocultar a legenda)' : '');
+}
+
+async function exportJpg() {
+  if (!state.week) { alert('Monte uma semana primeiro.'); return; }
+  showTab('print');
+  await new Promise(resolve => requestAnimationFrame(resolve));
+  fitSheet();
+  const button = [...document.querySelectorAll('#printOpts button')].find(b => b.textContent.trim() === 'Baixar JPG');
+  if (button) { button.disabled = true; button.textContent = 'Gerando JPG…'; }
+  try {
+    const source = $('#sheet');
+    const clone = source.cloneNode(true);
+    const css = document.querySelector('style')?.textContent || '';
+    const W = 1047, H = 711, scale = 3.16;
+    clone.setAttribute('xmlns', 'http://www.w3.org/1999/xhtml');
+    clone.style.setProperty('width', W + 'px', 'important');
+    clone.style.setProperty('height', H + 'px', 'important');
+    clone.style.setProperty('margin', '0', 'important');
+    clone.style.setProperty('padding', '0', 'important');
+    clone.style.setProperty('box-shadow', 'none', 'important');
+    clone.style.setProperty('overflow', 'hidden', 'important');
+    const escapeXml = value => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xhtml="http://www.w3.org/1999/xhtml" width="${Math.round(W*scale)}" height="${Math.round(H*scale)}" viewBox="0 0 ${W} ${H}"><foreignObject x="0" y="0" width="${W}" height="${H}"><xhtml:div style="width:${W}px;height:${H}px;overflow:hidden;background:#fff"><xhtml:style>${escapeXml(css)}
+#sheet{width:${W}px!important;height:${H}px!important;margin:0!important;padding:0!important;box-shadow:none!important;overflow:hidden!important}html,body{margin:0!important;padding:0!important;background:#fff!important}</xhtml:style>${new XMLSerializer().serializeToString(clone)}</xhtml:div></foreignObject></svg>`;
+    const svgBlob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
+    const svgUrl = URL.createObjectURL(svgBlob);
+    try {
+      const image = new Image();
+      await new Promise((resolve, reject) => { image.onload = resolve; image.onerror = () => reject(new Error('O navegador não conseguiu montar a imagem da escala.')); image.src = svgUrl; });
+      const canvas = document.createElement('canvas'); canvas.width = Math.round(W*scale); canvas.height = Math.round(H*scale);
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('Canvas de imagem não disponível neste navegador.');
+      ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height); ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+      const jpg = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', .94));
+      if (!jpg) throw new Error('Não foi possível criar o JPG.');
+      const name = `escala_${state.week.dates[0]}_a_${state.week.dates[6]}.jpg`;
+      const url = URL.createObjectURL(jpg); const a = document.createElement('a'); a.href = url; a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } finally { URL.revokeObjectURL(svgUrl); }
+  } catch (err) { alert('Não foi possível gerar o JPG: ' + err.message); }
+  finally { if (button) { button.disabled = false; button.textContent = 'Baixar JPG'; } }
 }
 
 function doPrint() {
