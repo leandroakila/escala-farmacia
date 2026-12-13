@@ -85,6 +85,17 @@ h3::after{content:"";flex:1;height:1px;background:var(--line)}
 .row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
 .grid2{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px 16px}
 .note{border:1px solid var(--acc3);border-left:4px solid var(--acc);background:var(--acc2);padding:10px 14px;border-radius:var(--r-sm);margin:10px 0}
+/* Aplicação de intervalo em grupo por horário de entrada */
+.group-int{margin:14px 0 16px;padding:14px 16px;border:1px solid var(--acc3);border-left:4px solid var(--teal);border-radius:var(--r-sm);background:linear-gradient(120deg,#f3faf8,#fff)}
+.group-int h3{margin:0 0 8px;color:var(--teal)}
+.group-int p{margin:0 0 10px}
+.group-int .gi-fields{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:end}
+.group-int .gi-fields label{min-width:180px}
+.group-int .gi-fields select{min-width:180px}
+.group-int .gi-return{padding:8px 11px;border-radius:7px;background:var(--teal2);color:#155d56;font-size:13px;font-weight:700}
+.group-int .gi-count{font-size:12.5px;color:var(--muted);flex:1 1 100%}
+@media(max-width:760px){.group-int .gi-fields label,.group-int .gi-fields select{width:100%}.group-int .gi-fields button{width:100%;justify-content:center}}
+
 .issues{margin:8px 0;padding:0;list-style:none;display:grid;gap:5px}
 .issues li{padding:7px 12px;border-radius:var(--r-sm);font-size:13px;border:1px solid transparent}
 .issues li.alta{background:var(--bad);border-color:#f3c4c1;border-left:4px solid var(--badline)}
@@ -971,6 +982,41 @@ function cellSummary(c) {
   return k;
 }
 
+function addMinutesClock(hhmm, delta) {
+  const [hh, mm] = hhmm.split(':').map(Number);
+  const total = hh * 60 + mm + delta;
+  return { time: `${String(Math.floor((total % 1440) / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`, nextDay: total >= 1440 };
+}
+function renderGroupIntervalPanel(W) {
+  const shifts = [...new Set(W.people.flatMap(p => W.dates.map(d => p.days[d]).filter(c => c?.tipo === 'trabalho' && c.entrada).map(c => c.entrada)))].sort();
+  const shiftSel = h('select', { id: 'bulkBreakShift', 'aria-label': 'Horário de entrada do grupo' }, h('option', { value: '' }, 'Selecione o horário de entrada…'), shifts.map(t => h('option', { value: t }, `${t} — todas as jornadas que começam neste horário`)));
+  const breakTimes = new Set(timeChoices(null, ''));
+  const breakSel = h('select', { id: 'bulkBreakStart', 'aria-label': 'Início do intervalo em grupo' }, h('option', { value: '' }, 'Selecione o início do intervalo…'), [...breakTimes].sort().map(t => h('option', { value: t }, t)));
+  const returnLine = h('span', { class: 'gi-return', id: 'bulkBreakReturn', 'aria-live': 'polite' }, 'Volta automática: —');
+  const countLine = h('div', { class: 'gi-count', id: 'bulkBreakCount', 'aria-live': 'polite' }, 'Escolha o horário de entrada e o início do intervalo.');
+  const apply = h('button', { class: 'primary', id: 'bulkBreakApply', disabled: true }, 'Aplicar ao grupo desta semana');
+  const panel = h('section', { class: 'group-int', 'aria-labelledby': 'bulkBreakTitle' }, h('h3', { id: 'bulkBreakTitle' }, 'Definir intervalo por horário de entrada'), h('p', { class: 'small muted' }, 'Escolha a entrada da jornada e o início do intervalo. A volta será calculada automaticamente como 1h16 depois. Só serão alteradas as jornadas desta semana com o horário de entrada escolhido.'), h('div', { class: 'gi-fields' }, h('label', { class: 'f' }, 'Horário de entrada do grupo', shiftSel), h('label', { class: 'f' }, 'Início do intervalo', breakSel), returnLine, apply, countLine));
+  const update = () => {
+    const entry = shiftSel.value, start = breakSel.value;
+    const n = entry ? W.people.reduce((sum, p) => sum + W.dates.filter(d => p.days[d]?.tipo === 'trabalho' && p.days[d].entrada === entry).length, 0) : 0;
+    countLine.textContent = entry ? `${n} jornada(s) nesta semana começam às ${entry}; somente essas serão alteradas.` : 'Escolha o horário de entrada e o início do intervalo.';
+    if (start) { const ret = addMinutesClock(start, 76); returnLine.textContent = `Volta automática: ${ret.time}${ret.nextDay ? ' (dia seguinte)' : ''}`; }
+    else returnLine.textContent = 'Volta automática: —';
+    apply.disabled = !(entry && start && n);
+  };
+  shiftSel.addEventListener('change', update); breakSel.addEventListener('change', update);
+  apply.addEventListener('click', () => {
+    const entry = shiftSel.value, start = breakSel.value; if (!entry || !start) return;
+    const ret = addMinutesClock(start, 76), targets = [];
+    for (const p of W.people) for (const d of W.dates) { const c = p.days[d]; if (c?.tipo === 'trabalho' && c.entrada === entry) targets.push({ p, d, c }); }
+    if (!targets.length) { alert('Não há jornadas desta semana com esse horário de entrada.'); return; }
+    if (!confirm(`Aplicar intervalo ${start}–${ret.time}${ret.nextDay ? ' (volta no dia seguinte)' : ''} às ${targets.length} jornada(s) que começam às ${entry}, nesta semana? Outros horários de entrada não serão alterados.`)) return;
+    for (const { p, d, c } of targets) { if (c.intIni !== start || c.intFim !== ret.time) { c.intIni = start; c.intFim = ret.time; c.codigo = ''; c.origem = 'editado'; } }
+    touch(); renderWeekEditor(); alert(`Intervalo ${start}–${ret.time} aplicado a ${targets.length} jornada(s) com entrada às ${entry}.`);
+  });
+  update(); return panel;
+}
+
 function renderWeekEditor() {
   const box = $('#weekEditor'); box.innerHTML = '';
   const W = state.week; if (!W) return;
@@ -979,6 +1025,7 @@ function renderWeekEditor() {
   box.append(h('h2', { style: 'margin-top:18px' }, `Semana de ${br(W.dates[0])} a ${br(W.dates[6])}`),
     h('div', { class: 'grid2' }, f('empresa', 'Empresa'), f('unidade', 'Unidade'), f('cnpj', 'CNPJ'), f('endereco', 'Endereço')),
     h('p', { class: 'small muted' }, 'Clique em um dia para alterar situação/horários. Células com contorno laranja foram editadas manualmente; ⚠ indica incerteza na extração.'));
+  box.append(renderGroupIntervalPanel(W));
   const t = h('table', { class: 'wk' });
   const hr = h('tr', null, h('th', null, 'Colaborador'));
   for (const d of W.dates) { const out = !sourceFor(d) && W.people.every(p => p.days[d].tipo === 'semdados'); hr.append(h('th', { class: out ? 'out' : '' }, `${WD[wdOf(d)]} ${brShort(d)}`, out ? h('div', { class: 'small muted' }, 'fora do PDF') : null)); }
