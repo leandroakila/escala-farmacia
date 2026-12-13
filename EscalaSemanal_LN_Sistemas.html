@@ -1290,36 +1290,92 @@ async function exportJpg() {
   const button = [...document.querySelectorAll('#printOpts button')].find(b => b.textContent.trim() === 'Baixar JPG');
   if (button) { button.disabled = true; button.textContent = 'Gerando JPG…'; }
   try {
-    const source = $('#sheet');
-    const clone = source.cloneNode(true);
-    const css = document.querySelector('style')?.textContent || '';
-    const W = 1047, H = 711, scale = 3.16;
-    clone.setAttribute('xmlns', 'http://www.w3.org/1999/xhtml');
-    clone.style.setProperty('width', W + 'px', 'important');
-    clone.style.setProperty('height', H + 'px', 'important');
-    clone.style.setProperty('margin', '0', 'important');
-    clone.style.setProperty('padding', '0', 'important');
-    clone.style.setProperty('box-shadow', 'none', 'important');
-    clone.style.setProperty('overflow', 'hidden', 'important');
-    const escapeXml = value => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xhtml="http://www.w3.org/1999/xhtml" width="${Math.round(W*scale)}" height="${Math.round(H*scale)}" viewBox="0 0 ${W} ${H}"><foreignObject x="0" y="0" width="${W}" height="${H}"><xhtml:div style="width:${W}px;height:${H}px;overflow:hidden;background:#fff"><xhtml:style>${escapeXml(css)}
-#sheet{width:${W}px!important;height:${H}px!important;margin:0!important;padding:0!important;box-shadow:none!important;overflow:hidden!important}html,body{margin:0!important;padding:0!important;background:#fff!important}</xhtml:style>${new XMLSerializer().serializeToString(clone)}</xhtml:div></foreignObject></svg>`;
-    const svgBlob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
-    const svgUrl = URL.createObjectURL(svgBlob);
-    try {
-      const image = new Image();
-      await new Promise((resolve, reject) => { image.onload = resolve; image.onerror = () => reject(new Error('O navegador não conseguiu montar a imagem da escala.')); image.src = svgUrl; });
-      const canvas = document.createElement('canvas'); canvas.width = Math.round(W*scale); canvas.height = Math.round(H*scale);
-      const ctx = canvas.getContext('2d');
-      if (!ctx) throw new Error('Canvas de imagem não disponível neste navegador.');
-      ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height); ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
-      const jpg = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', .94));
-      if (!jpg) throw new Error('Não foi possível criar o JPG.');
-      const name = `escala_${state.week.dates[0]}_a_${state.week.dates[6]}.jpg`;
-      const url = URL.createObjectURL(jpg); const a = document.createElement('a'); a.href = url; a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
-    } finally { URL.revokeObjectURL(svgUrl); }
-  } catch (err) { alert('Não foi possível gerar o JPG: ' + err.message); }
-  finally { if (button) { button.disabled = false; button.textContent = 'Baixar JPG'; } }
+    // Desenha uma cópia vetorial simples em canvas novo. Não rasteriza HTML/SVG do
+    // DOM, evitando canvas contaminado por referências internas do navegador.
+    const sheet = $('#sheet'), table = sheet.querySelector('table');
+    if (!table) throw new Error('Monte a escala antes de gerar a imagem.');
+    const W = 1654, H = 1169, margin = 42, headerH = 112, footerH = 52;
+    const canvas = document.createElement('canvas'); canvas.width = W; canvas.height = H;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas de imagem não disponível neste navegador.');
+    ctx.fillStyle = '#fff'; ctx.fillRect(0,0,W,H);
+    const clamp = (v,a,b)=>Math.max(a,Math.min(b,v));
+    const textOf = el => (el?.innerText || el?.textContent || '').replace(/\s+/g,' ').trim();
+    const drawWrap = (text,x,y,maxW,lineH,maxLines,align='left') => {
+      ctx.textAlign=align;
+      const words=(text||'').split(/\s+/).filter(Boolean); let line='', lines=[];
+      for(const word of words){const test=line?line+' '+word:word;if(ctx.measureText(test).width>maxW&&line){lines.push(line);line=word;}else line=test;}
+      if(line)lines.push(line); if(lines.length>maxLines){lines=lines.slice(0,maxLines);let last=lines[maxLines-1];while(last.length&&ctx.measureText(last+'…').width>maxW)last=last.slice(0,-1);lines[maxLines-1]=last+'…';}
+      lines.forEach((v,i)=>ctx.fillText(v,x,y+i*lineH));ctx.textAlign='left';return lines.length;
+    };
+    const head=sheet.querySelector('.sh-head');
+    const title=textOf(head?.querySelector('.sh-title'))||('Escala semanal — '+(state.week.cab.unidade||''));
+    const subtitle=textOf(head?.querySelector('.sh-sub'));
+    const right=[...head?.querySelectorAll('.sh-right div')||[]].map(textOf).filter(Boolean);
+    ctx.fillStyle='#14283d';ctx.font='bold 34px Arial, sans-serif';drawWrap(title,margin,margin+38,W*.63,38,1);
+    ctx.fillStyle='#333';ctx.font='20px Arial, sans-serif';ctx.fillText(subtitle,margin,margin+69);
+    ctx.textAlign='right';right.forEach((v,i)=>{ctx.font=i===0?'bold 18px Arial':'16px Arial';ctx.fillText(v,W-margin,margin+24+i*21);});ctx.textAlign='left';
+    ctx.fillStyle='#1d3a56';ctx.fillRect(margin,margin+83,W-2*margin,4);ctx.fillStyle='#b98a2e';ctx.fillRect(margin,margin+83,130,4);
+    const headCells=[...table.querySelectorAll('thead th')];
+    const bodyRows=[...table.querySelectorAll('tbody tr')];
+    const tableX=margin, tableY=margin+headerH, tableW=W-2*margin, col0=150, dayW=(tableW-col0)/7;
+    const fontBase=22, lineBase=27;
+    const rows=bodyRows.map(tr=>{
+      const th=tr.querySelector('th.turno');
+      const td=[...tr.querySelectorAll('td')];
+      const lines=td.map(cell=>[...cell.querySelectorAll('.ent')].reduce((n,en)=>n+Math.max(1,[...en.children].filter(el=>textOf(el)).length),0));
+      const shiftLines=[...th.querySelectorAll('.tt,.ti')].filter(el=>textOf(el)).length;
+      return {tr,th,td,lines:Math.max(shiftLines,...lines,1)};
+    });
+    const available=H-tableY-footerH-margin;
+    const naturalHeader=46,naturalRows=rows.reduce((n,r)=>n+Math.max(38,14+r.lines*lineBase),0);
+    const factor=Math.min(1,(available-naturalHeader)/Math.max(1,naturalRows));
+    const font=clamp(fontBase*factor,12,22), line=font*1.22, headH=Math.max(34,46*factor);
+    let y=tableY;
+    // column header
+    ctx.fillStyle='#1d3a56';ctx.fillRect(tableX,y,tableW,headH);
+    ctx.strokeStyle='#1d3a56';ctx.lineWidth=1;ctx.strokeRect(tableX,y,col0,headH);
+    ctx.fillStyle='#fff';ctx.font=`bold ${font}px Arial`;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText('Horário',tableX+col0/2,y+headH/2);
+    headCells.slice(1).forEach((th,i)=>{const x=tableX+col0+i*dayW;ctx.strokeRect(x,y,dayW,headH);ctx.fillStyle='#fff';ctx.font=`bold ${font}px Arial`;const parts=textOf(th).split(/(?=\d{1,2}\/\d{1,2})/);ctx.fillText(parts[0]||'',x+dayW/2,y+headH*.40);ctx.font=`${Math.max(11,font*.8)}px Arial`;ctx.fillText(parts[1]||'',x+dayW/2,y+headH*.78);});
+    y+=headH;ctx.textBaseline='alphabetic';
+    for(const [ri,row] of rows.entries()){
+      const rowH=Math.max(33,(12+row.lines*line+6)*factor);
+      ctx.fillStyle=row.tr.classList.contains('st')?'#f6f7f8':(ri%2?'#f6f8fa':'#fff');ctx.fillRect(tableX,y,tableW,rowH);
+      ctx.strokeStyle='#8a939c';ctx.lineWidth=1;ctx.strokeRect(tableX,y,col0,rowH);
+      ctx.fillStyle='#14283d';ctx.font=`bold ${font}px Arial`;
+      const leftLines=[...row.th.querySelectorAll('.tt,.ti')].filter(el=>textOf(el));
+      let yy=y+line;
+      leftLines.forEach(el=>{const isInt=el.classList.contains('ti');ctx.font=isInt?`${Math.max(10,font*.75)}px Arial`:`bold ${font}px Arial`;ctx.fillStyle=isInt?'#39434d':'#14283d';drawWrap(textOf(el),tableX+7,yy,col0-12,isInt?line*.78:line,1);yy+=isInt?line*.78:line;});
+      row.td.forEach((cell,ci)=>{
+        const x=tableX+col0+ci*dayW;ctx.strokeStyle='#8a939c';ctx.strokeRect(x,y,dayW,rowH);
+        let ey=y+line;
+        const entries=[...cell.querySelectorAll('.ent')];
+        for(const en of entries){
+          const children=[...en.children].filter(el=>textOf(el));
+          if(!children.length){const t=textOf(en);if(t){ctx.fillStyle='#222';ctx.font=`${font}px Arial`;drawWrap(t,x+5,ey,dayW-10,line,Math.max(1,Math.floor((y+rowH-ey)/line)));ey+=line;}continue;}
+          children.forEach((child,idx)=>{
+            const txt=textOf(child);if(!txt)return;
+            ctx.fillStyle=child.classList.contains('ed')?'#b35a00':'#20252a';
+            ctx.font=(child.classList.contains('n')?'bold ':'')+`${child.classList.contains('i')?Math.max(10,font*.78):font}px Arial`;
+            const step=child.classList.contains('i')?line*.82:line;
+            const maxLines=Math.max(1,Math.floor((y+rowH-ey)/step));
+            const used=drawWrap(txt,x+5,ey,dayW-10,step,maxLines);ey+=Math.max(1,used)*step;
+          });
+          ey+=line*.12;
+        }
+      });
+      y+=rowH;
+    }
+    const foot=textOf(sheet.querySelector('.sh-notes'));
+    const credit=textOf(sheet.querySelector('.sh-credit'));
+    const fy=H-margin-18;ctx.fillStyle='#333';ctx.font='13px Arial';drawWrap(foot,margin,fy,W*.70,16,2);
+    ctx.textAlign='right';ctx.font='bold 14px Arial';ctx.fillText(credit,W-margin,fy);ctx.textAlign='left';
+    const jpg=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',.94));
+    if(!jpg)throw new Error('O navegador não conseguiu gravar a imagem JPG.');
+    const name=`escala_${state.week.dates[0]}_a_${state.week.dates[6]}.jpg`;
+    const url=URL.createObjectURL(jpg);const a=document.createElement('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+  } catch(err) { alert('Não foi possível gerar o JPG: '+err.message); }
+  finally { if(button){button.disabled=false;button.textContent='Baixar JPG';} }
 }
 
 function doPrint() {
