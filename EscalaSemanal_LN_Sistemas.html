@@ -515,7 +515,7 @@ const padTime = t => { const m = /^(\d{1,2}):(\d{2})$/.exec(t || ''); return m ?
 const STORE_KEY = 'escalaSemanalOffline.v1';
 function emptyState() {
   return { app: 'escala-semanal-offline', version: 1, sources: [], week: null,
-    print: { titulo: '', nomes: 'curto', mostrarCodigo: false, mostrarLegenda: true, mostrarMatricula: false, obs: '' } };
+    print: { titulo: '', nomes: 'curto', mostrarCodigo: false, mostrarLegenda: true, mostrarMatricula: false, mostrarIntervalos: true, obs: '' } };
 }
 let state = emptyState();
 let storageOk = true;
@@ -995,7 +995,8 @@ function renderGroupIntervalPanel(W) {
   const returnLine = h('span', { class: 'gi-return', id: 'bulkBreakReturn', 'aria-live': 'polite' }, 'Volta automática: —');
   const countLine = h('div', { class: 'gi-count', id: 'bulkBreakCount', 'aria-live': 'polite' }, 'Escolha o horário de entrada e o início do intervalo.');
   const apply = h('button', { class: 'primary', id: 'bulkBreakApply', disabled: true }, 'Aplicar ao grupo desta semana');
-  const panel = h('section', { class: 'group-int', 'aria-labelledby': 'bulkBreakTitle' }, h('h3', { id: 'bulkBreakTitle' }, 'Definir intervalo por horário de entrada'), h('p', { class: 'small muted' }, 'Escolha a entrada da jornada e o início do intervalo. A volta será calculada automaticamente como 1h16 depois. Só serão alteradas as jornadas desta semana com o horário de entrada escolhido.'), h('div', { class: 'gi-fields' }, h('label', { class: 'f' }, 'Horário de entrada do grupo', shiftSel), h('label', { class: 'f' }, 'Início do intervalo', breakSel), returnLine, apply, countLine));
+  const clearAll = h('button', { class: 'danger', id: 'bulkBreakClearAll' }, 'Limpar intervalos da semana');
+  const panel = h('section', { class: 'group-int', 'aria-labelledby': 'bulkBreakTitle' }, h('h3', { id: 'bulkBreakTitle' }, 'Definir intervalo por horário de entrada'), h('p', { class: 'small muted' }, 'Escolha a entrada da jornada e o início do intervalo. A volta será calculada automaticamente como 1h16 depois. Só serão alteradas as jornadas desta semana com o horário de entrada escolhido.'), h('div', { class: 'gi-fields' }, h('label', { class: 'f' }, 'Horário de entrada do grupo', shiftSel), h('label', { class: 'f' }, 'Início do intervalo', breakSel), returnLine, apply, clearAll, countLine));
   const update = () => {
     const entry = shiftSel.value, start = breakSel.value;
     const n = entry ? W.people.reduce((sum, p) => sum + W.dates.filter(d => p.days[d]?.tipo === 'trabalho' && p.days[d].entrada === entry).length, 0) : 0;
@@ -1013,6 +1014,17 @@ function renderGroupIntervalPanel(W) {
     if (!confirm(`Aplicar intervalo ${start}–${ret.time}${ret.nextDay ? ' (volta no dia seguinte)' : ''} às ${targets.length} jornada(s) que começam às ${entry}, nesta semana? Outros horários de entrada não serão alterados.`)) return;
     for (const { p, d, c } of targets) { if (c.intIni !== start || c.intFim !== ret.time) { c.intIni = start; c.intFim = ret.time; c.codigo = ''; c.origem = 'editado'; } }
     touch(); renderWeekEditor(); alert(`Intervalo ${start}–${ret.time} aplicado a ${targets.length} jornada(s) com entrada às ${entry}.`);
+  });
+  clearAll.addEventListener('click', () => {
+    const targets = [];
+    for (const p of W.people) for (const d of W.dates) {
+      const c = p.days[d];
+      if (c?.tipo === 'trabalho' && (c.intIni || c.intFim)) targets.push({ c });
+    }
+    if (!targets.length) { alert('Não há horários de intervalo preenchidos nesta semana.'); return; }
+    if (!confirm(`Limpar o início e a volta do intervalo em ${targets.length} jornada(s) de todos os colaboradores desta semana? Os horários de entrada e saída não serão alterados.`)) return;
+    for (const { c } of targets) { c.intIni = ''; c.intFim = ''; c.codigo = ''; c.origem = 'editado'; }
+    touch(); renderWeekEditor();
   });
   update(); return panel;
 }
@@ -1100,11 +1112,20 @@ $('#dCodigo').addEventListener('change', e => {
   const src = legendForDate(dlgCtx.iso); const L = src && src.legend[e.target.value];
   if (L) { $('#dEnt').value = L.entrada; $('#dSai').value = L.saida; $('#dIi').value = L.intIni || ''; $('#dIf').value = L.intFim || ''; fillTimePicker('#dIiPick', L.intIni || '', dlgCtx.p); fillTimePicker('#dIfPick', L.intFim || '', dlgCtx.p); }
 });
+function updateBreakReturnFromStart() {
+  const raw = $('#dIi').value.trim();
+  if (raw && !/^([01]?\d|2[0-3]):[0-5]\d$/.test(raw)) return;
+  const end = raw ? addMinutesClock(padTime(raw), 76).time : '';
+  $('#dIf').value = end;
+  if (dlgCtx) fillTimePicker('#dIfPick', end, dlgCtx.p);
+  $('#dIf').dispatchEvent(new Event('input', { bubbles: true }));
+}
 $('#dIiPick').addEventListener('change', e => { $('#dIi').value = e.target.value; $('#dIi').dispatchEvent(new Event('input', { bubbles: true })); });
 $('#dIfPick').addEventListener('change', e => { $('#dIf').value = e.target.value; $('#dIf').dispatchEvent(new Event('input', { bubbles: true })); });
 ['#dEnt', '#dSai', '#dIi', '#dIf'].forEach(s => $(s).addEventListener('input', () => {
   if (s === '#dIi' && $('#dIiPick').value !== $('#dIi').value) $('#dIiPick').value = '';
   if (s === '#dIf' && $('#dIfPick').value !== $('#dIf').value) $('#dIfPick').value = '';
+  if (s === '#dIi') updateBreakReturnFromStart();
   const src = legendForDate(dlgCtx.iso); const L = src && src.legend[$('#dCodigo').value];
   if (L && ($('#dEnt').value !== L.entrada || $('#dSai').value !== L.saida || $('#dIi').value !== (L.intIni || '') || $('#dIf').value !== (L.intFim || ''))) $('#dCodigo').value = '';
 }));
@@ -1167,7 +1188,7 @@ function renderPrintOpts() {
     h('label', { class: 'f', style: 'min-width:320px' }, 'Título', h('input', { type: 'text', value: P.titulo, placeholder: 'Escala semanal — ' + (state.week.cab.unidade || ''), oninput: e => { P.titulo = e.target.value; save(); renderSheet(); } })),
     h('label', { class: 'f' }, 'Nomes', h('select', { onchange: e => { P.nomes = e.target.value; save(); renderSheet(); } },
       [['curto', 'Primeiro + último'], ['primeiro2', 'Dois primeiros'], ['completo', 'Completo']].map(([v, l]) => h('option', { value: v, selected: P.nomes === v }, l)))),
-    chk('mostrarCodigo', 'mostrar código'), chk('mostrarMatricula', 'mostrar matrícula'), chk('mostrarLegenda', 'legenda de códigos no rodapé'),
+    chk('mostrarCodigo', 'mostrar código'), chk('mostrarMatricula', 'mostrar matrícula'), chk('mostrarIntervalos', 'mostrar intervalos'), chk('mostrarLegenda', 'legenda de códigos no rodapé'),
     h('button', { class: 'primary', onclick: doPrint }, '🖨 Imprimir / salvar PDF')),
     h('label', { class: 'f', style: 'margin-top:6px' }, 'Observação no rodapé (opcional)', h('input', { type: 'text', value: P.obs, oninput: e => { P.obs = e.target.value; save(); renderSheet(); } })));
 }
@@ -1185,8 +1206,8 @@ function renderSheet() {
     const c = p.days[d];
     if (c.tipo === 'trabalho') {
       // uma linha por combinação entrada/saída/intervalo, exatamente como nos dados
-      const k = [c.entrada, c.saida, c.intIni, c.intFim].map(x => x || '').join('|');
-      if (!shifts.has(k)) shifts.set(k, { ent: c.entrada, sai: c.saida, ii: c.intIni, if: c.intFim, cells: {} });
+      const k = [c.entrada, c.saida, ...(P.mostrarIntervalos === false ? [] : [c.intIni, c.intFim])].map(x => x || '').join('|');
+      if (!shifts.has(k)) shifts.set(k, { ent: c.entrada, sai: c.saida, ii: P.mostrarIntervalos === false ? '' : c.intIni, if: P.mostrarIntervalos === false ? '' : c.intFim, cells: {} });
       (shifts.get(k).cells[d] ||= []).push({ p, c });
       if (c.codigo) usedCodes.add((sourceFor(d) || {}).id + '|' + c.codigo);
     } else if (c.tipo !== 'semdados') (status[c.tipo] ||= []).push({ p, c, d });
@@ -1212,8 +1233,10 @@ function renderSheet() {
   };
   for (const s of shiftList) {
     const label = (s.ent || s.sai) ? [h('span', { class: 'tt' }, `${s.ent || '--:--'} – ${s.sai || '--:--'}`)] : [h('span', { class: 'tt' }, 'Sem horário')];
-    if (s.ii || s.if) label.push(h('span', { class: 'ti' }, `Int. ${s.ii || '--:--'}–${s.if || '--:--'}`));
-    else if (s.ent || s.sai) label.push(h('span', { class: 'ti nf' }, 'intervalo não informado'));
+    if (P.mostrarIntervalos !== false) {
+      if (s.ii || s.if) label.push(h('span', { class: 'ti' }, `Int. ${s.ii || '--:--'}–${s.if || '--:--'}`));
+      else if (s.ent || s.sai) label.push(h('span', { class: 'ti nf' }, 'intervalo não informado'));
+    }
     const tr = h('tr', null, h('th', { class: 'turno' }, label));
     for (const d of W.dates) tr.append(h('td', null, (s.cells[d] || []).map(({ p, c }) => ent(p, c, false))));
     tb.append(tr);
